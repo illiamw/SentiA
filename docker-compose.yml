@@ -24,7 +24,7 @@ services:
   postgres:
     image: postgres:16
     container_name: sentia-postgres
-
+    restart: unless-stopped
     environment:
       POSTGRES_USER: sentia
       POSTGRES_PASSWORD: sentia

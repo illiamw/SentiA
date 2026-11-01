@@ -35,7 +35,7 @@ def transcrever_audio(
 
     # Modelo leve, executado localmente pela CPU.
     modelo = WhisperModel(
-        "small",
+        "tiny",
         device="cpu",
         compute_type="int8",
     )
