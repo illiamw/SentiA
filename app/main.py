@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from fastapi.responses import FileResponse
 import time
+import os
 
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -510,6 +511,48 @@ def extrair_trechos(caminho_json: str | Path) -> dict:
     }
 
 
+
+SOURCE_DIR = Path("/app/source")
+EXPURGO_HORAS = 24
+
+
+def expurgar_source():
+    """
+    Remove arquivos com mais de 24 horas em /app/source.
+    """
+    agora = time.time()
+    limite = EXPURGO_HORAS * 60 * 60
+
+    removidos = 0
+
+    SOURCE_DIR.mkdir(parents=True, exist_ok=True)
+
+    for arquivo in SOURCE_DIR.iterdir():
+
+        if not arquivo.is_file():
+            continue
+
+        idade = agora - arquivo.stat().st_mtime
+
+        if idade > limite:
+            try:
+                arquivo.unlink()
+                removidos += 1
+
+                logger.info(
+                    f"EXPURGO: arquivo removido: {arquivo.name}"
+                )
+
+            except Exception as e:
+                logger.error(
+                    f"Erro ao remover {arquivo.name}: {e}"
+                )
+
+    logger.info(
+        f"EXPURGO FINALIZADO: {removidos} arquivo(s) removido(s)"
+    )
+
+
 @app.post("/relatorio/{nome_paciente}", status_code=202)
 async def gerar_relatorio(
     nome_paciente: str,
@@ -520,6 +563,11 @@ async def gerar_relatorio(
     Recebe um áudio, salva em source/ e agenda
     o processamento do SentiA em segundo plano.
     """
+
+    # =====================================================
+    # EXPURGO AUTOMÁTICO DE ARQUIVOS COM MAIS DE 24 HORAS
+    # =====================================================
+    expurgar_source()
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     nome_pdf = f"sumarizacao_{nome_paciente}_{timestamp}.pdf"
