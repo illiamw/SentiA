@@ -15,6 +15,7 @@ COPY app/ ./app/
 COPY ./classifier /app/classifier
 COPY ./transcritor /app/transcritor
 COPY ./summary /app/summary
+COPY ./classifier/models /app/classifier/models
 
 ENV PYTHONPATH=/app
 
