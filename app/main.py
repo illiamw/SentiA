@@ -10,7 +10,15 @@ import os
 
 from fastapi.middleware.cors import CORSMiddleware
 
+import antigravity
 
+
+from fastapi import (
+    UploadFile,
+    File,
+    BackgroundTasks,
+    HTTPException,
+)
 
 
 
@@ -552,6 +560,80 @@ def expurgar_source():
         f"EXPURGO FINALIZADO: {removidos} arquivo(s) removido(s)"
     )
 
+# ============================================================
+# MAPA DE MIME TYPES
+# ============================================================
+
+MIME_EXTENSOES = {
+    "audio/webm": ".webm",
+    "audio/mp4": ".m4a",
+    "video/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/wave": ".wav",
+    "audio/ogg": ".ogg",
+    "application/ogg": ".ogg",
+    "audio/aac": ".aac",
+    "audio/3gpp": ".3gp",
+}
+
+
+def identificar_extensao(filename, content_type):
+
+    # MIME tem prioridade sobre o nome original.
+    mime = (content_type or "").lower().split(";")[0].strip()
+
+    if mime in MIME_EXTENSOES:
+        return MIME_EXTENSOES[mime]
+
+    # Fallback para extensão original.
+    extensao = Path(filename or "").suffix.lower()
+
+    if extensao in EXTENSOES_PERMITIDAS:
+        return extensao
+
+    return ""
+
+
+def validar_audio(caminho):
+
+    try:
+        with av.open(str(caminho), mode="r") as container:
+
+            audio_streams = [
+                stream
+                for stream in container.streams
+                if stream.type == "audio"
+            ]
+
+            if not audio_streams:
+                raise ValueError("Nenhuma stream de áudio encontrada.")
+
+            stream = audio_streams[0]
+
+            duracao = (
+                float(stream.duration * stream.time_base)
+                if stream.duration is not None
+                else None
+            )
+
+            return {
+                "valido": True,
+                "codec": stream.codec_context.name,
+                "duracao": duracao,
+                "formato": container.format.name,
+            }
+
+    except Exception as exc:
+        raise ValueError(f"Arquivo de áudio inválido: {exc}") from exc
+
+
+# ============================================================
+# ENDPOINT
+# ============================================================
 
 @app.post("/relatorio/{nome_paciente}", status_code=202)
 async def gerar_relatorio(
@@ -564,82 +646,81 @@ async def gerar_relatorio(
     o processamento do SentiA em segundo plano.
     """
 
-    # =====================================================
-    # EXPURGO AUTOMÁTICO DE ARQUIVOS COM MAIS DE 24 HORAS
-    # =====================================================
-    expurgar_source()
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    nome_pdf = f"sumarizacao_{nome_paciente}_{timestamp}.pdf"
-    id_sessao = f"{nome_paciente}_{timestamp}"
-
-    # =====================================================
-    # LOG: INFORMAÇÕES INICIAIS DO ARQUIVO
-    # =====================================================
-    logger.info("=" * 60)
-    logger.info("NOVA REQUISIÇÃO DE ÁUDIO - SENTIA")
-    logger.info(f"Paciente: {nome_paciente}")
-    logger.info(f"Nome original: {audio.filename}")
-    logger.info(f"Content-Type: {audio.content_type}")
-
-    # Identifica extensão pelo nome original
-    extensao = Path(audio.filename or "").suffix.lower()
-
-    # Caso não tenha extensão, utiliza o MIME type
-    if not extensao:
-        MIME_EXTENSOES = {
-            "audio/mp4": ".mp4",
-            "audio/mpeg": ".mp3",
-            "audio/mp3": ".mp3",
-            "audio/wav": ".wav",
-            "audio/x-wav": ".wav",
-            "audio/ogg": ".ogg",
-            "audio/webm": ".webm",
-            "audio/aac": ".aac",
-            "audio/3gpp": ".3gp",
-            "video/mp4": ".mp4",
-        }
-
-        extensao = MIME_EXTENSOES.get(
-            (audio.content_type or "").lower(),
-            ""
-        )
-
-
-    logger.info(f"Extensão identificada: {extensao}")
-
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", nome_paciente):
-        logger.warning(f"Nome de paciente inválido: {nome_paciente}")
-        raise HTTPException(
-            status_code=400,
-            detail="Nome do paciente inválido.",
-        )
-
-    if extensao not in EXTENSOES_PERMITIDAS:
-        logger.warning(f"Extensão não permitida: {extensao}")
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "erro": "Formato de áudio não permitido.",
-                "formatos_aceitos": sorted(EXTENSOES_PERMITIDAS),
-            },
-        )
-
-    audio_path = (
-        SOURCE_DIR
-        / f"audio_{nome_paciente}_{timestamp}{extensao}"
-    )
-
-    tamanho = 0
+    audio_path = None
 
     try:
+
+        # ====================================================
+        # EXPURGO AUTOMÁTICO
+        # ====================================================
+
+        expurgar_source()
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        nome_pdf = f"sumarizacao_{nome_paciente}_{timestamp}.pdf"
+        id_sessao = f"{nome_paciente}_{timestamp}"
+
+        # ====================================================
+        # VALIDAÇÃO DO PACIENTE
+        # ====================================================
+
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", nome_paciente):
+            raise HTTPException(
+                status_code=400,
+                detail="Nome do paciente inválido."
+            )
+
+        # ====================================================
+        # IDENTIFICAÇÃO DO FORMATO
+        # ====================================================
+
+        mime_original = audio.content_type or ""
+
+        extensao = identificar_extensao(
+            audio.filename,
+            mime_original
+        )
+
+        logger.info("=" * 60)
+        logger.info("NOVA REQUISIÇÃO DE ÁUDIO - SENTIA")
+        logger.info(f"Paciente: {nome_paciente}")
+        logger.info(f"Nome original: {audio.filename}")
+        logger.info(f"MIME recebido: {mime_original}")
+        logger.info(f"Extensão identificada: {extensao}")
+
+        if extensao not in EXTENSOES_PERMITIDAS:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "erro": "Formato de áudio não permitido.",
+                    "mime_recebido": mime_original,
+                    "formatos_aceitos": sorted(EXTENSOES_PERMITIDAS),
+                },
+            )
+
+        # ====================================================
+        # CAMINHO DO ARQUIVO
+        # ====================================================
+
+        audio_path = (
+            SOURCE_DIR
+            / f"audio_{nome_paciente}_{timestamp}{extensao}"
+        )
+
+        # ====================================================
+        # SALVAMENTO
+        # ====================================================
+
+        tamanho = 0
+
         logger.info(f"Arquivo de destino: {audio_path}")
         logger.info("Iniciando gravação do áudio...")
 
-        # Salva o áudio antes de agendar o processamento.
         with audio_path.open("wb") as destino:
 
             while True:
+
                 bloco = await audio.read(1024 * 1024)
 
                 if not bloco:
@@ -648,21 +729,17 @@ async def gerar_relatorio(
                 tamanho += len(bloco)
 
                 if tamanho > MAX_AUDIO_BYTES:
-                    logger.warning(
-                        f"Áudio excedeu o limite: "
-                        f"{tamanho} bytes ({tamanho / (1024 * 1024):.2f} MB)"
-                    )
-
                     raise HTTPException(
                         status_code=413,
-                        detail="O áudio excede o limite de 100 MB.",
+                        detail="O áudio excede o limite de 100 MB."
                     )
 
                 destino.write(bloco)
 
-        # =====================================================
-        # LOG: DIMENSÕES DO ARQUIVO SALVO
-        # =====================================================
+        # ====================================================
+        # VALIDAÇÃO DO TAMANHO
+        # ====================================================
+
         tamanho_mb = tamanho / (1024 * 1024)
 
         logger.info("-" * 60)
@@ -670,21 +747,51 @@ async def gerar_relatorio(
         logger.info(f"Nome original: {audio.filename}")
         logger.info(f"Nome salvo: {audio_path.name}")
         logger.info(f"Extensão: {extensao}")
-        logger.info(f"MIME type: {audio.content_type}")
+        logger.info(f"MIME type: {mime_original}")
         logger.info(f"Tamanho: {tamanho} bytes")
         logger.info(f"Tamanho: {tamanho_mb:.2f} MB")
-        logger.info(f"Caminho: {audio_path.resolve()}")
-        logger.info("-" * 60)
 
-        if tamanho == 0:
-            logger.warning("Arquivo de áudio vazio.")
+        if tamanho < 1024:
+            raise HTTPException(
+                status_code=400,
+                detail="Arquivo muito pequeno ou gravação incompleta."
+            )
+
+        # ====================================================
+        # VALIDAÇÃO REAL COM PYAV
+        # ====================================================
+
+        try:
+
+            informacoes_audio = validar_audio(audio_path)
+
+            logger.info(
+                f"Formato detectado: {informacoes_audio['formato']}"
+            )
+
+            logger.info(
+                f"Codec: {informacoes_audio['codec']}"
+            )
+
+            logger.info(
+                f"Duração: {informacoes_audio['duracao']}"
+            )
+
+        except ValueError as exc:
+
+            logger.exception("Falha na validação do áudio.")
 
             raise HTTPException(
                 status_code=400,
-                detail="O arquivo de áudio está vazio.",
+                detail=str(exc)
             )
 
-        # Registra a sessão.
+        logger.info("-" * 60)
+
+        # ====================================================
+        # REGISTRO DA SESSÃO
+        # ====================================================
+
         processamentos[id_sessao] = {
             "id_sessao": id_sessao,
             "paciente": nome_paciente,
@@ -697,7 +804,10 @@ async def gerar_relatorio(
 
         logger.info(f"Sessão registrada: {id_sessao}")
 
-        # Agenda a execução em segundo plano.
+        # ====================================================
+        # AGENDAMENTO
+        # ====================================================
+
         background_tasks.add_task(
             executar_pipeline_background,
             nome_paciente,
@@ -716,27 +826,36 @@ async def gerar_relatorio(
             "status": "aguardando",
             "audio": str(audio_path),
             "arquivo_pdf": nome_pdf,
+            "formato": informacoes_audio["formato"],
+            "codec": informacoes_audio["codec"],
+            "tamanho_bytes": tamanho,
             "endpoint_status": f"/relatorio/{id_sessao}/status",
         }
 
     except HTTPException:
-        audio_path.unlink(missing_ok=True)
+
+        if audio_path:
+            audio_path.unlink(missing_ok=True)
+
         raise
 
     except Exception as exc:
-        audio_path.unlink(missing_ok=True)
+
+        if audio_path:
+            audio_path.unlink(missing_ok=True)
 
         logger.exception(
             f"Erro ao iniciar processamento do SentiA. "
-            f"Sessão: {id_sessao}"
+            f"Paciente: {nome_paciente}"
         )
 
         raise HTTPException(
             status_code=500,
-            detail="Não foi possível iniciar o processamento.",
+            detail="Não foi possível iniciar o processamento."
         ) from exc
 
     finally:
+
         await audio.close()
 
 

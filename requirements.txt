@@ -23,6 +23,8 @@ accelerate
 # Audio transcription
 faster-whisper
 av==18.1.0
+sentencepiece>=0.2.0
+protobuf>=4.25.0
 
 # API and environment variables
 httpx
