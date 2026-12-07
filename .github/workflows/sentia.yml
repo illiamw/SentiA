@@ -70,7 +70,7 @@ jobs:
               cd "$APP_DIR"
 
               git fetch origin
-              git reset --hard origin/master
+              git reset --hard origin/main
 
             else
               echo "Projeto não encontrado."
