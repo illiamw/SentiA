@@ -15,7 +15,7 @@ COPY app/ ./app/
 COPY ./classifier /app/classifier
 COPY ./transcritor /app/transcritor
 COPY ./summary /app/summary
-COPY ./classifier/models /app/classifier/models
+COPY ./classifier/models/sentiment_model_v0 /app/classifier/models/sentiment_model_v0
 
 ENV PYTHONPATH=/app
 
