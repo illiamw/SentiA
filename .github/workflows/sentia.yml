@@ -58,15 +58,37 @@ jobs:
             # CHECK DIRECTORY
             # -------------------------------------------------
 
-            cd /home/${{ secrets.EC2_USER }}/SentiA
+            APP_DIR="$HOME/SentiA"
+            REPO_URL="https://github.com/illiamw/SentiA.git"
 
-            echo "Current directory:"
-            pwd
+            echo "Verificando projeto..."
 
-            echo "Updating repository..."
+            if [ -d "$APP_DIR/.git" ]; then
+              echo "Projeto encontrado ."
+              echo "Atualizando repositório..."
 
-            sudo git fetch origin main
-            sudo git reset --hard origin/main
+              cd "$APP_DIR"
+
+              git fetch origin
+              git reset --hard origin/master
+
+            else
+              echo "Projeto não encontrado."
+              echo "Realizando clone..."
+
+              rm -rf "$APP_DIR"
+
+              git clone "$REPO_URL" "$APP_DIR"
+
+              cd "$APP_DIR"
+            fi
+
+            echo "Projeto atualizado:"
+            git log -1 --oneline
+
+            echo "Entrando no projeto Expo..."
+
+            echo "Construindo aplicação Web..."
 
             # -------------------------------------------------
             # DOCKER
